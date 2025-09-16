@@ -1,0 +1,39 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_28-7c77ed9093e7e6c0856979e686053fb43044dfba",
+  "solcVersion": "0.8.28",
+  "solcLongVersion": "0.8.28+commit.7893614a",
+  "userSourceNameMap": {
+    "contracts/ens.sol": "project/contracts/ens.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "cancun",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode",
+            "evm.deployedBytecode",
+            "evm.methodIdentifiers",
+            "metadata"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/ens.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.19;\n\ncontract ENS {\n    // Events\n    event NameRegistered(string indexed name, address indexed owner, string imageHash);\n    event NameUpdated(string indexed name, address indexed newAddress, string newImageHash);\n    event NameTransferred(string indexed name, address indexed oldOwner, address indexed newOwner);\n\n    // Structs\n    struct NameRecord {\n        address owner;\n        address resolvedAddress;\n        string imageHash; // IPFS hash from Pinata\n        uint256 registrationTime;\n        bool exists;\n    }\n\n    // State variables\n    mapping(string => NameRecord) public nameRecords;\n    mapping(address => string[]) public ownerToNames;\n    \n    address public contractOwner;\n\n    // Modifiers\n    modifier onlyNameOwner(string memory name) {\n        require(nameRecords[name].exists, \"Name does not exist\");\n        require(nameRecords[name].owner == msg.sender, \"Not the name owner\");\n        _;\n    }\n\n    modifier onlyContractOwner() {\n        require(msg.sender == contractOwner, \"Not the contract owner\");\n        _;\n    }\n\n    modifier validName(string memory name) {\n        require(bytes(name).length > 0, \"Name cannot be empty\");\n        require(bytes(name).length <= 64, \"Name too long\");\n        _;\n    }\n\n    constructor() {\n        contractOwner = msg.sender;\n    }\n\n    /**\n     * @dev Register a new name with image and address\n     * @param name The name to register (e.g., \"alice\")\n     * @param imageHash IPFS hash of the image from Pinata\n     * @param targetAddress The Ethereum address to resolve to\n     */\n    function registerName(\n        string memory name,\n        string memory imageHash,\n        address targetAddress\n    ) external validName(name) {\n        require(!nameRecords[name].exists, \"Name already registered\");\n        require(targetAddress != address(0), \"Invalid target address\");\n        require(bytes(imageHash).length > 0, \"Image hash cannot be empty\");\n\n        // Create the name record\n        nameRecords[name] = NameRecord({\n            owner: msg.sender,\n            resolvedAddress: targetAddress,\n            imageHash: imageHash,\n            registrationTime: block.timestamp,\n            exists: true\n        });\n\n        // Add to owner's list of names\n        ownerToNames[msg.sender].push(name);\n\n        emit NameRegistered(name, msg.sender, imageHash);\n    }\n\n    /**\n     * @dev Update the resolved address for a name\n     * @param name The name to update\n     * @param newAddress The new address to resolve to\n     */\n    function updateAddress(string memory name, address newAddress) external onlyNameOwner(name) {\n        require(newAddress != address(0), \"Invalid address\");\n        \n        nameRecords[name].resolvedAddress = newAddress;\n        emit NameUpdated(name, newAddress, nameRecords[name].imageHash);\n    }\n\n    /**\n     * @dev Update the image hash for a name\n     * @param name The name to update\n     * @param newImageHash The new IPFS hash\n     */\n    function updateImage(string memory name, string memory newImageHash) external onlyNameOwner(name) {\n        require(bytes(newImageHash).length > 0, \"Image hash cannot be empty\");\n        \n        nameRecords[name].imageHash = newImageHash;\n        emit NameUpdated(name, nameRecords[name].resolvedAddress, newImageHash);\n    }\n\n    /**\n     * @dev Transfer ownership of a name\n     * @param name The name to transfer\n     * @param newOwner The new owner address\n     */\n    function transferName(string memory name, address newOwner) external onlyNameOwner(name) {\n        require(newOwner != address(0), \"Invalid new owner\");\n        require(newOwner != nameRecords[name].owner, \"Already the owner\");\n\n        address oldOwner = nameRecords[name].owner;\n        nameRecords[name].owner = newOwner;\n\n        // Remove from old owner's list\n        _removeNameFromOwner(oldOwner, name);\n        \n        // Add to new owner's list\n        ownerToNames[newOwner].push(name);\n\n        emit NameTransferred(name, oldOwner, newOwner);\n    }\n\n    /**\n     * @dev Resolve a name to get all associated data\n     * @param name The name to resolve\n     * @return owner The owner of the name\n     * @return resolvedAddress The address the name resolves to\n     * @return imageHash The IPFS hash of the associated image\n     * @return registrationTime When the name was registered\n     */\n    function resolveName(string memory name) external view returns (\n        address owner,\n        address resolvedAddress,\n        string memory imageHash,\n        uint256 registrationTime\n    ) {\n        require(nameRecords[name].exists, \"Name does not exist\");\n        \n        NameRecord memory record = nameRecords[name];\n        return (record.owner, record.resolvedAddress, record.imageHash, record.registrationTime);\n    }\n\n    /**\n     * @dev Check if a name is available for registration\n     * @param name The name to check\n     * @return available True if the name is available\n     */\n    function isNameAvailable(string memory name) external view returns (bool available) {\n        return !nameRecords[name].exists;\n    }\n\n    /**\n     * @dev Get all names owned by an address\n     * @param owner The owner address\n     * @return names Array of names owned by the address\n     */\n    function getNamesOwnedBy(address owner) external view returns (string[] memory names) {\n        return ownerToNames[owner];\n    }\n\n    /**\n     * @dev Internal function to remove a name from an owner's list\n     * @param owner The owner address\n     * @param name The name to remove\n     */\n    function _removeNameFromOwner(address owner, string memory name) internal {\n        string[] storage names = ownerToNames[owner];\n        for (uint256 i = 0; i < names.length; i++) {\n            if (keccak256(bytes(names[i])) == keccak256(bytes(name))) {\n                names[i] = names[names.length - 1];\n                names.pop();\n                break;\n            }\n        }\n    }\n}\n\n"
+      }
+    }
+  }
+}
